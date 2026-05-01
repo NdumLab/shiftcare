@@ -2,5 +2,6 @@
 .venv
 __pycache__
 *.pyc
-test.db
+*.db
+.pytest_cache
 tests/__pycache__
