@@ -1,0 +1,302 @@
+ShiftCare Build Progress
+========================
+Last updated: 2026-05-01 (frontend complete)
+
+-------------------------------------------------------------------------------
+PHASE 1 — Project Setup & Core Infrastructure   [COMPLETE]
+-------------------------------------------------------------------------------
+
+Completed steps:
+
+  Step 1: Repo structure initialized
+    - backend/ (FastAPI), frontend/ (placeholder), docker-compose.yml, .env, .env.example
+
+  Step 2: Docker Compose
+    - docker-compose.yml written for postgres, backend, frontend services
+    - Note: Docker not available in this environment; services run natively
+
+  Step 3: Database setup
+    - PostgreSQL 13 installed and running
+    - All 14 app tables created via Alembic migration (initial_schema)
+    - Tables: organizations, programs, locations, people_served, users, workers,
+      certifications, worker_certifications, shifts, shift_requirements,
+      shift_eligible_workers, shift_requests, notifications, audit_logs
+    - All timestamps in UTC, key tables have deleted_at
+    - person_served_id nullable on shifts
+
+  Step 4: Auth system
+    - POST /api/auth/login  → returns JWT
+    - GET  /api/me          → returns current user from token
+    - Role-based: admin | supervisor | worker
+    - Route guards via get_current_user, require_admin, require_supervisor deps
+
+  Step 5: Organization isolation baseline
+    - organization_id enforced on all user/worker records
+    - Pattern established: all queries must filter by current_user.organization_id
+    - Verified in seed data check
+
+  Step 6: Seed data
+    - python seed.py populates:
+        1 org (RHD), 1 program (1:1 Residential Support),
+        2 locations (Pittsburgh East, Pittsburgh West),
+        1 cert (Medication Certification),
+        1 admin, 1 supervisor, 5 workers (3 with cert, 2 without)
+
+Phase 1 done-checklist:
+  [x] Services start (postgres + uvicorn running on port 8000)
+  [x] POST /api/auth/login returns JWT for admin, supervisor, worker
+  [x] GET /api/me returns correct user with role and organization_id
+  [x] Wrong password returns 401
+  [x] Invalid token returns 401
+  [x] All 14 tables exist in database
+  [x] All queries filter by organization_id from the start
+  [x] Seed script populates test data successfully
+
+Known notes:
+  - Docker not available in this environment; docker-compose.yml is written
+    and ready but services run natively during development
+  - bcrypt pinned to 4.0.1 (passlib incompatibility with bcrypt>=4.1)
+  - Run server: DATABASE_URL=... SECRET_KEY=... .venv/bin/uvicorn app.main:app --port 8000
+
+-------------------------------------------------------------------------------
+PHASE 2 — Admin Panel & Data Management         [COMPLETE]
+-------------------------------------------------------------------------------
+
+Completed:
+  - POST/GET/PATCH + /deactivate for: programs, locations, certifications
+  - POST/GET/PATCH + /deactivate for workers (creates user+worker together)
+  - POST /api/workers/{id}/certifications       — assign cert
+  - POST /api/workers/{id}/certifications/{id}/remove — remove cert
+  - All deactivate endpoints set deleted_at (no hard deletes)
+  - Deactivated records excluded from all list queries
+  - organization_id enforced at service layer on every query
+  - Audit log entry written for every mutation
+  - Role guard: admin only on all Phase 2 endpoints (worker gets 403)
+
+Phase 2 done-checklist:
+  [x] Admin creates program, patches it, deactivates it → disappears from list
+  [x] Admin creates location, patches region
+  [x] Admin creates certification
+  [x] Admin creates worker, assigns cert, removes cert, deactivates → gone from list
+  [x] Worker role gets 403 on all admin endpoints
+  [x] All queries enforce organization_id isolation
+
+-------------------------------------------------------------------------------
+PHASE 3 — Shift Posting & Eligibility Engine    [COMPLETE]
+-------------------------------------------------------------------------------
+
+Completed:
+  - POST   /api/shifts               — create draft
+  - GET    /api/shifts/open          — workers see only eligible shifts; supervisors see all
+  - GET    /api/shifts/{id}          — shift detail
+  - PATCH  /api/shifts/{id}          — edit draft/open shifts
+  - POST   /api/shifts/{id}/publish  — draft→open, runs eligibility engine
+  - POST   /api/shifts/{id}/cancel   — cancels shift + all pending requests, notifies workers
+
+  Eligibility engine (app/services/eligibility.py):
+  - Filters by: org, active worker, region match, worker_type match, cert held+not expired, no time conflict
+  - On publish: writes shift_eligible_workers snapshot + sends Notification to each eligible worker
+  - check_worker_eligible_now() re-runs live check (used at request and approval time)
+
+  Shift table uses starts_at/ends_at UTC timestamps + display timezone field
+  ShiftRequirement rows store required certification_id
+
+Phase 3 done-checklist:
+  [x] Supervisor creates draft shift with starts_at/ends_at and required cert
+  [x] Publish runs eligibility engine — 2 workers eligible (Alice+Bob: east+DSP+cert)
+  [x] David (wrong region, no cert) sees 0 shifts in /api/shifts/open
+  [x] Alice (eligible) sees 1 shift in /api/shifts/open
+  [x] Supervisor sees all open shifts regardless of eligibility
+  [x] Cancel sets status=cancelled, auto-cancels pending requests
+  [x] Organization isolation confirmed on all shift queries
+-------------------------------------------------------------------------------
+PHASE 4 — Requests, Approvals & Notifications   [COMPLETE]
+-------------------------------------------------------------------------------
+
+Completed:
+  - POST /api/shifts/{id}/request         — worker requests shift (eligibility snapshot check + live re-check)
+  - POST /api/shifts/{id}/withdraw-request — worker withdraws pending request
+  - GET  /api/shifts/{id}/requests         — supervisor lists all requests for a shift
+  - POST /api/shifts/{id}/approve-request  — supervisor approves one worker (final live conflict re-check),
+                                             all other "requested" → "not_selected" with notification,
+                                             shift status → "filled", approved_worker_id set
+  - GET  /api/notifications                — worker's notifications (last 50, newest first)
+  - GET  /api/notifications/badge          — unread count
+  - POST /api/notifications/{id}/read      — mark one notification read
+  - POST /api/notifications/read-all       — mark all unread notifications read
+
+  Notification types generated:
+    new_open_shift    — sent to each eligible worker when a shift is published
+    shift_approved    — sent to the approved worker
+    not_selected      — sent to workers who requested but were not chosen
+    shift_cancelled   — sent to workers with pending requests when a shift is cancelled
+
+  3-point conflict check:
+    1. Eligibility snapshot (shift_eligible_workers) checked at request time
+    2. Live re-check (check_worker_eligible_now) at request time
+    3. Live re-check again at approval time — prevents approving a worker who became ineligible
+
+Phase 4 done-checklist:
+  [x] David (no cert) blocked from requesting eligible-workers-only shift (403)
+  [x] Alice requests shift → status=requested
+  [x] Bob requests shift → status=requested
+  [x] Duplicate request from Alice blocked (400)
+  [x] Supervisor sees 2 requests on shift
+  [x] Bob withdraws → status=withdrawn
+  [x] Supervisor approves Alice → shift status=filled, approved_worker_id=Alice's worker id
+  [x] GET shift confirms filled status
+  [x] Alice receives shift_approved notification
+  [x] Badge count reflects unread notifications
+  [x] Mark-one-read sets read_at timestamp
+  [x] Mark-all-read sets badge to 0
+  [x] Cancel shift with pending request → worker gets shift_cancelled notification
+  [x] Worker role cannot call approve-request (403)
+
+-------------------------------------------------------------------------------
+-------------------------------------------------------------------------------
+PHASE 5 — Polish, Reporting & MVP Hardening     [COMPLETE]
+-------------------------------------------------------------------------------
+
+Completed:
+
+  Auth Completion:
+    - POST /api/auth/forgot-password  — issues single-use reset token (1hr TTL),
+                                        invalidates any prior unused tokens for same user.
+                                        Returns 200 always (no email enumeration).
+                                        dev_reset_token field in response only in ENVIRONMENT=development.
+    - POST /api/auth/reset-password   — validates token hash, enforces single-use, 8-char minimum,
+                                        resets password and marks token used.
+    - PasswordResetToken model + migration added (password_reset_tokens table)
+    - SMTP_HOST/SMTP_PORT/SMTP_USER/SMTP_PASSWORD/FROM_EMAIL settings added to config
+      (hook in real email delivery when ready — logic is already structured for it)
+
+  Supervisor Reports:
+    - GET /api/reports/supervisor → open_shifts, filled_this_week, unfilled_this_week,
+                                    avg_hours_to_fill, shifts_by_location
+
+  Admin Reports:
+    - GET /api/reports/admin/workers → per-worker cert status (total, valid, expired)
+    - GET /api/reports/admin/audit   → paginated audit log, filterable by action/actor/date range
+                                       includes actor_name joined from users table
+
+  Shift Management Additions:
+    - GET /api/shifts              → supervisor sees all non-deleted shifts for their org (all statuses)
+    - POST /api/shifts/expire-past → marks open/draft shifts whose ends_at has passed as 'expired'
+                                     (call manually or wire to a cron job)
+
+  Org Isolation Audit (all 16 checks passed):
+    - 404 on all cross-org resource access attempts (shifts/workers/programs/locations/notifications)
+    - Worker role blocked from supervisor/admin endpoints (403) across all route groups
+    - Supervisor blocked from admin-only endpoints (403)
+    - Notifications are user+org scoped (no cross-user leakage)
+    - Audit log accessible to admin only
+
+Phase 5 done-checklist:
+  [x] POST /api/auth/forgot-password — issues expiring, single-use token (dev returns plaintext)
+  [x] POST /api/auth/reset-password  — validates token, enforces single-use and min length
+  [x] Old password rejected after reset
+  [x] Token reuse returns 400
+  [x] Unknown email returns 200 (no enumeration)
+  [x] GET /api/reports/supervisor with correct stats
+  [x] GET /api/reports/admin/workers with cert status per worker
+  [x] GET /api/reports/admin/audit filterable by action
+  [x] Worker blocked from supervisor and admin report endpoints (403)
+  [x] Supervisor blocked from admin-only report endpoints (403)
+  [x] GET /api/shifts (supervisor) shows all shifts across all statuses
+  [x] Worker blocked from GET /api/shifts (403)
+  [x] POST /api/shifts/expire-past marks past open/draft shifts expired
+  [x] Org isolation: 16 checks across all endpoints — no cross-org leakage
+
+-------------------------------------------------------------------------------
+BACKEND MVP — ALL 5 PHASES COMPLETE
+-------------------------------------------------------------------------------
+
+All endpoints tested and passing. Backend is ready for frontend integration.
+
+API surface summary:
+  Auth:          POST /login, GET /me, POST /forgot-password, POST /reset-password
+  Programs:      CRUD + /deactivate
+  Locations:     CRUD + /deactivate
+  Certifications: CRUD + /deactivate
+  Workers:       CRUD + /deactivate + cert assign/remove
+  Shifts:        create, list-all, list-open, get, update, publish, cancel, expire-past
+  Shift Requests: request, withdraw, list, approve, my-requests (added for worker self-view)
+  Notifications: list, badge, mark-read, mark-all-read
+  Reports:       supervisor summary, admin worker-certs, admin audit log (paginated+filtered)
+
+-------------------------------------------------------------------------------
+FRONTEND — ALL 4 PHASES COMPLETE                [COMPLETE]
+-------------------------------------------------------------------------------
+
+Stack: React 18 + Vite 5, React Router v6, TanStack Query v5, Tailwind CSS v3,
+       Axios, Headless UI, Heroicons, react-hot-toast
+
+Phase F1 — Scaffold, Auth, API Client, Route Protection, Dashboards:
+  - Vite scaffold with Tailwind (tailwind.config.js + postcss.config.js)
+  - Axios client with JWT interceptor; 401 → clears token + redirects to /login
+  - Vite dev proxy: /api → localhost:8000 (no CORS friction in dev)
+  - AuthContext: token in localStorage, /api/me on mount, login(), logout()
+  - Login page: form, error toast on bad creds, redirect to role home on success
+  - ProtectedRoute: redirects unauthenticated → /login, wrong role → correct role home
+  - AppLayout: collapsible sidebar (mobile drawer) + topbar with user name + logout
+  - Role-aware sidebar nav (worker/supervisor/admin links)
+  - RootRedirect: / → /worker | /supervisor | /admin based on role
+
+Phase F2 — Worker Screens:
+  - /worker              — Dashboard with stat cards (eligible shifts, unread badge)
+  - /worker/shifts       — Open Shifts grid, request from card, link to detail
+  - /worker/shifts/:id   — Shift detail: time, location, cert requirements, request/withdraw
+  - /worker/my-requests  — Table of all requests with status badges
+  - /worker/approved     — Approved shifts with shift detail cards (lazy-fetched)
+  - /worker/notifications — Notification list with read/unread styling, mark-all-read
+  - Notification bell badge polls every 60s
+
+Phase F3 — Supervisor Screens:
+  - /supervisor              — Dashboard: open/filled/unfilled counts, avg hours to fill,
+                               shifts-by-location table, Expire Past Shifts button
+  - /supervisor/shifts       — All Shifts table with status filter, link to detail
+  - /supervisor/shifts/new   — Create Shift form: program, location, time, worker type,
+                               cert requirement, publish-immediately checkbox
+  - /supervisor/shifts/:id   — Shift detail: publish/cancel actions, requests table
+                               with per-row Approve button
+
+Phase F4 — Admin Screens:
+  - /admin                   — Dashboard: counts for workers/programs/locations/certs
+  - /admin/workers           — Workers table + create modal + deactivate, cert management modal
+                               (assign cert with expiry, remove cert)
+  - /admin/programs          — Programs table + create/edit/deactivate modals
+  - /admin/locations         — Locations table + create/edit/deactivate modals
+  - /admin/certifications    — Certifications table + create/edit/deactivate modals
+  - /admin/reports/workers   — Worker Cert Report table (valid/expired per worker)
+  - /admin/reports/audit     — Paginated audit log with action filter
+
+Backend addition:
+  - GET /api/shifts/my-requests — worker self-serve request history (added in this phase)
+
+Build:
+  - npm run build passes with 0 TypeScript errors
+  - dist/ bundle: 452 kB JS (132 kB gzip) + 16 kB CSS
+  - Dev server: npm run dev at localhost:5173 (proxies /api to :8000)
+
+Frontend done-checklist:
+  [x] npm run build succeeds with no errors
+  [x] Login form calls backend, bad creds shows error toast
+  [x] Good creds redirect to correct dashboard by role
+  [x] Navigating to /admin as worker redirects to /worker
+  [x] Refresh preserves login (token in localStorage)
+  [x] Worker can see open shifts, request one, view in My Requests
+  [x] Worker sees approved shifts in Approved Shifts
+  [x] Worker reads/dismisses notifications, badge counts down
+  [x] Supervisor can post shift (draft or publish-immediately)
+  [x] Supervisor sees requests, approves one worker
+  [x] Supervisor dashboard shows report stats
+  [x] Admin can create/edit/deactivate workers, programs, locations, certs
+  [x] Admin can assign/remove certs on workers
+  [x] Admin sees cert report and audit log
+  [x] All loading states use Spinner, empty states use EmptyState
+  [x] Toast notifications on all mutations (success + error)
+  [x] Mobile-responsive sidebar (hamburger on small screens)
+
+FULL STACK MVP — BACKEND + FRONTEND COMPLETE
+===============================================
+

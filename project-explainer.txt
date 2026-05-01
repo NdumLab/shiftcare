@@ -1,0 +1,669 @@
+Project Explanation: CareCover / Open Shift Healthcare Staffing App
+
+We are building a healthcare shift coverage platform that allows supervisors to post open shifts and allows eligible caregivers/workers to request those shifts inside the app.
+
+The first real-world use case is based on an organization like RHD, where clients live in single-family homes and each client may have one-on-one caregiver/aide support. When an aide calls off or when future coverage is needed, supervisors currently call available aides one by one. This app replaces that manual process with an internal open-shift board.
+
+The system should be designed broadly enough to support other healthcare models later, such as:
+
+- 1:1 residential care
+- Group homes
+- Assisted living
+- Home care
+- Adult day programs
+- Behavioral health
+- Hospice/respite care
+- Nursing agencies
+- Facility-based care
+
+The app should not be hardcoded only for RHD. RHD should be treated as the first configuration/use case.
+
+Core Problem
+
+Healthcare organizations often have open shifts because:
+
+- A caregiver calls off
+- A caregiver gives short notice
+- A future shift has no assigned worker
+- A new client/location requires coverage
+- A supervisor needs backup staff
+
+Today, supervisors may call multiple aides one by one to ask who is free.
+
+The app solves this by allowing a supervisor to post an open shift once, and eligible workers can see it inside the app.
+
+Core Product Workflow
+Supervisor posts open shift
+        ↓
+System checks which workers are eligible
+        ↓
+Eligible workers see a red in-app notification badge
+        ↓
+Worker opens the app and views available shifts
+        ↓
+Worker requests the shift if interested
+        ↓
+Supervisor reviews requests
+        ↓
+Supervisor approves one worker
+        ↓
+Shift is marked as filled
+        ↓
+Audit trail is saved
+
+Important: caregivers/workers are not forced to respond. They can ignore the notification. The app should not punish or mark them negatively for not responding.
+
+Notification Design
+
+For MVP, notifications should be in-app only.
+
+No SMS.
+No email.
+No forced response.
+No phone call automation.
+
+The caregiver should see a red badge/icon in the app, similar to:
+
+🔴 3 New Open Shifts
+
+The red badge appears when:
+
+- A new eligible open shift is posted
+- A shift they requested is approved
+- A shift they requested is filled by someone else
+- A shift time/date changes
+- A shift is cancelled
+
+The badge clears when the worker opens the notification or shift board.
+
+Important Design Decision
+
+Workers should request shifts, not automatically claim them.
+
+Bad design for healthcare:
+
+First person who clicks gets the shift
+
+Better design:
+
+Worker requests shift
+Supervisor approves the best fit
+
+Why?
+
+Healthcare shifts may require:
+
+- Specific certification
+- Client familiarity
+- Medication training
+- Behavioral support experience
+- Location knowledge
+- Overtime review
+- Supervisor judgment
+
+So the system should use request + approval, not automatic claiming.
+
+Main User Roles
+1. Admin
+
+Admin manages the organization setup.
+
+Admin can:
+
+- Create/manage organization
+- Create programs/service lines
+- Create locations/sites
+- Add supervisors
+- Add workers/caregivers
+- Manage certifications
+- Manage worker roles
+- Configure rules
+- View reports
+2. Supervisor / Manager
+
+Supervisor handles open shifts.
+
+Supervisor can:
+
+- Post open shifts
+- Edit open shifts
+- Cancel shifts
+- View worker requests
+- Approve a worker
+- See filled/unfilled shifts
+- View audit history
+3. Worker / Caregiver
+
+Worker uses the app to view and request open shifts.
+
+Worker can:
+
+- View open shifts
+- Request a shift
+- Withdraw a request
+- View approved shifts
+- View pending requests
+- View notifications
+- Update basic availability/preferences later
+Future-Proof Architecture
+
+The system should be built around this generic model:
+
+Organization
+  → Program
+    → Location
+      → Shift
+        → Requirements
+          → Eligible Workers
+            → Requests
+              → Approval
+                → Audit Trail
+
+This makes the app flexible.
+
+For RHD:
+
+Organization: RHD
+Program: 1:1 Residential Support
+Location Type: Single-family home
+Worker Type: Aide / DSP
+Person Served Label: Client
+
+For assisted living:
+
+Organization: ABC Assisted Living
+Program: Memory Care
+Location Type: Facility Unit
+Worker Type: CNA / Med Tech
+Person Served Label: Resident
+
+For home care:
+
+Organization: Home Care Agency
+Program: Private Home Care
+Location Type: Client Home Visit
+Worker Type: Home Health Aide
+Person Served Label: Client
+
+Same system. Different configuration.
+
+Avoid Hardcoding These Terms
+
+Do not hardcode only RHD-specific language.
+
+Avoid making the database depend only on:
+
+House
+Aide
+Client home
+RHD supervisor
+
+Use flexible names instead:
+
+Location / Site
+Worker / Caregiver
+Person Served
+Supervisor / Manager
+Program / Service Line
+Organization
+
+The UI can later allow each organization to customize labels.
+
+Example:
+
+Person served can display as:
+- Client
+- Resident
+- Patient
+- Member
+
+Worker can display as:
+- Aide
+- DSP
+- Caregiver
+- CNA
+- LPN
+- RN
+MVP Scope
+
+The first MVP should be simple and focused.
+
+MVP features
+1. User login
+2. Role-based access: Admin, Supervisor, Worker
+3. Admin can create workers, supervisors, programs, and locations
+4. Supervisor can post open shifts
+5. System filters eligible workers
+6. Eligible workers see red in-app notification badge
+7. Workers can request shifts
+8. Supervisor can approve one worker
+9. Shift status changes to filled
+10. Audit log records important actions
+Avoid in MVP
+
+Do not build these first:
+
+- Payroll
+- Billing
+- EVV replacement
+- Full clinical documentation
+- Native mobile app
+- AI scheduling
+- SMS alerts
+- Complex hospital staffing
+- Full HR system
+
+Those can come later.
+
+The MVP should only prove one thing:
+
+Can the app reduce supervisor phone calls and make open shift coverage easier?
+
+Core Database Tables
+
+A good starting schema would include:
+
+organizations
+programs
+locations
+people_served
+users
+roles
+workers
+certifications
+worker_certifications
+shifts
+shift_requirements
+shift_requests
+notifications
+audit_logs
+Example Table Design
+organizations
+- id
+- name
+- timezone
+- status
+- created_at
+programs
+- id
+- organization_id
+- name
+- care_model_type
+- status
+- created_at
+locations
+- id
+- organization_id
+- program_id
+- name
+- location_type
+- region
+- status
+- created_at
+- deleted_at
+people_served
+- id
+- organization_id
+- program_id
+- location_id
+- display_name
+- status
+- created_at
+- deleted_at
+users
+- id
+- organization_id
+- name
+- email
+- phone
+- role
+- status
+- created_at
+workers
+- id
+- user_id
+- worker_type
+- region
+- max_weekly_hours
+- active
+- created_at
+- deleted_at
+certifications
+- id
+- organization_id
+- name
+- expiration_required
+- created_at
+worker_certifications
+- id
+- worker_id
+- certification_id
+- expires_at
+- created_at
+shifts
+- id
+- organization_id
+- program_id
+- location_id
+- person_served_id
+- shift_date
+- start_time
+- end_time
+- status
+- required_worker_type
+- posted_by
+- approved_worker_id
+- created_at
+- deleted_at
+
+Note: All shift times are stored in UTC in the database.
+The organization's timezone field is used to display times correctly in the UI.
+Never store local times directly — always convert to UTC on the backend.
+shift_requirements
+- id
+- shift_id
+- requirement_type
+- requirement_value
+shift_requests
+- id
+- shift_id
+- worker_id
+- status
+- requested_at
+- approved_at
+- approved_by
+notifications
+- id
+- organization_id
+- user_id
+- notification_type
+- title
+- message
+- related_shift_id
+- read_at
+- created_at
+audit_logs
+- id
+- organization_id
+- actor_user_id
+- action
+- entity_type
+- entity_id
+- metadata (JSON — stores what changed, e.g. {"old_start_time": "08:00", "new_start_time": "10:00"})
+- created_at
+Shift Statuses
+
+Use these shift statuses:
+
+Draft
+Open
+Pending Approval
+Filled
+Cancelled
+Expired
+
+Meaning:
+
+Draft: Supervisor created it but has not posted it yet
+Open: Workers can see and request it (remains Open even after requests come in — the supervisor decides when to act)
+Pending Approval: Supervisor has begun reviewing requests and is deciding (optional intermediate state)
+Filled: Supervisor approved someone
+Cancelled: Shift was cancelled — all pending requests are automatically marked Cancelled and workers are notified
+Expired: Shift date/time passed without being filled — any pending requests are automatically closed
+Shift Request Statuses
+
+Use these request statuses:
+
+Requested
+Approved
+Not Selected
+Withdrawn
+Cancelled
+
+Avoid using the word Rejected in the caregiver UI.
+Use Not Selected instead.
+
+Eligibility Engine
+
+This is one of the most important parts of the system.
+
+When a shift is posted, the system should determine which workers are eligible to see it.
+
+Checks may include:
+
+- Worker is active
+- Worker belongs to same organization
+- Worker is in the correct region
+- Worker has required role
+- Worker has required certification
+- Worker is allowed for that program/location
+- Worker is not already scheduled
+- Worker does not exceed max hours
+- Worker has client/location-specific training if required
+
+MVP eligibility can start simple:
+
+organization_id match
+worker active = true
+region match
+required_worker_type match
+required certification match
+worker has no approved shift overlapping the same date/time (basic conflict check)
+
+Later we add:
+
+overtime check
+distance check
+client-specific training
+conflict detection
+worker preferences
+Example User Story
+
+Imagine a scenario where a supervisor has a future open shift.
+
+Date: July 18, 2026
+Time: 8 AM - 8 PM
+Location: Pittsburgh East
+Program: 1:1 Residential Support
+Required Role: DSP
+Required Certification: Medication Certification
+
+Supervisor posts the shift.
+
+The system finds 18 eligible workers.
+
+Those workers see:
+
+🔴 New Open Shift Available
+July 18, 2026
+8 AM - 8 PM
+Pittsburgh East
+Required: Medication Certification
+
+Three workers request the shift.
+
+Supervisor sees:
+
+Mary - Requested - Qualified
+James - Requested - Qualified, possible overtime
+Tina - Requested - Qualified
+
+Supervisor approves Mary.
+
+The shift becomes:
+
+Status: Filled
+Approved Worker: Mary
+
+The other requests become:
+
+Not Selected
+
+Audit log records everything.
+
+Suggested Tech Stack
+
+For our development path, we can use:
+
+Frontend:
+React + Vite
+
+Backend:
+FastAPI
+
+Database:
+PostgreSQL
+
+Auth:
+JWT-based auth first
+Role-based access control
+
+Local development:
+Docker Compose
+
+Future background jobs:
+Redis + Celery/RQ
+
+Future deployment:
+AWS ECS, EC2, or EKS
+
+Since this is a healthcare-adjacent system, we should design from day one with:
+
+- Organization-level data isolation
+- Role-based access
+- Audit logging
+- Minimal sensitive data in notifications
+- Configurable permissions
+- Soft deletes on key records (workers, locations, shifts) — use a deleted_at timestamp instead of hard-deleting rows, so history and audit trails stay intact
+Privacy Rule
+
+Open shift notifications should not expose unnecessary client details.
+
+Good notification:
+
+Open shift available
+July 18, 8 AM - 8 PM
+Pittsburgh East
+1:1 residential support
+Medication certification required
+
+Bad notification:
+
+Client full name
+Exact address
+Diagnosis
+Medication details
+Behavioral history
+
+Sensitive details should only be visible to authorized users after proper assignment or approval.
+
+MVP Screens
+Worker App
+Home
+Open Shifts
+My Requests
+My Approved Shifts
+Notifications
+Profile
+
+Worker dashboard example:
+
+🔴 Open Shifts: 5
+Pending Requests: 2
+Approved Upcoming Shifts: 3
+Supervisor App
+Dashboard
+Post Shift
+Open Shifts
+Requests
+Filled Shifts
+Cancelled Shifts
+Reports
+
+Supervisor dashboard example:
+
+Open Shifts: 8
+Pending Requests: 12
+Filled This Week: 21
+Unfilled This Week: 3
+Admin App
+Organizations
+Programs
+Locations
+Workers
+Supervisors
+Certifications
+Rules
+Reports
+API Endpoints
+
+Initial API routes could look like this:
+
+POST   /api/auth/login
+POST   /api/auth/forgot-password
+POST   /api/auth/reset-password
+GET    /api/me
+
+POST   /api/programs
+GET    /api/programs
+GET    /api/programs/{program_id}
+PATCH  /api/programs/{program_id}
+DELETE /api/programs/{program_id}
+
+POST   /api/locations
+GET    /api/locations
+GET    /api/locations/{location_id}
+PATCH  /api/locations/{location_id}
+DELETE /api/locations/{location_id}
+
+POST   /api/workers
+GET    /api/workers
+GET    /api/workers/{worker_id}
+PATCH  /api/workers/{worker_id}
+DELETE /api/workers/{worker_id}
+
+POST   /api/certifications
+GET    /api/certifications
+GET    /api/certifications/{certification_id}
+PATCH  /api/certifications/{certification_id}
+DELETE /api/certifications/{certification_id}
+
+POST   /api/shifts
+GET    /api/shifts/open
+GET    /api/shifts/{shift_id}
+PATCH  /api/shifts/{shift_id}
+POST   /api/shifts/{shift_id}/publish
+POST   /api/shifts/{shift_id}/cancel
+
+POST   /api/shifts/{shift_id}/request
+POST   /api/shifts/{shift_id}/withdraw-request
+POST   /api/shifts/{shift_id}/approve-request
+
+GET    /api/notifications
+POST   /api/notifications/{notification_id}/read
+POST   /api/notifications/read-all
+
+GET    /api/audit-logs
+
+Note: DELETE endpoints should soft-delete (set deleted_at) rather than hard-delete records.
+First Build Goal
+
+The first working version should allow this complete flow:
+
+1. Admin creates one organization
+2. Admin creates one program
+3. Admin creates one location
+4. Admin creates several workers
+5. Admin assigns certifications to workers
+6. Supervisor posts an open shift
+7. Eligible worker sees red notification badge
+8. Worker requests shift
+9. Supervisor approves worker
+10. Shift becomes filled
+11. Audit log records the process
+
+That is the first milestone.
+
+Simple One-Sentence Summary for Co-Developer
+
+We are building a multi-tenant healthcare open-shift platform where supervisors post unfilled shifts, eligible workers see in-app notifications, workers voluntarily request shifts, supervisors approve coverage, and the system maintains a clean audit trail while staying flexible enough to support different healthcare care models in the future.

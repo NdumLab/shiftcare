@@ -1,0 +1,160 @@
+ShiftCare Frontend Plan
+=======================
+Stack: React 18 + Vite 5, React Router v6, TanStack Query v5, Tailwind CSS v3, Axios
+
+Build phases — same loop as backend: scaffold → build → test → update progress → next
+
+-------------------------------------------------------------------------------
+PHASE F1 — Scaffold, Auth, API Client, Route Protection, Dashboards
+-------------------------------------------------------------------------------
+
+Goal: App boots, login works, JWT stored, /api/me determines role, each role
+      lands on its own protected dashboard. Nothing else.
+
+Steps:
+  F1.1  Scaffold Vite project in frontend/ (npm create vite)
+  F1.2  Install: react-router-dom, @tanstack/react-query, axios, tailwindcss,
+                 @headlessui/react, @heroicons/react, react-hot-toast
+  F1.3  Configure Tailwind (tailwind.config.js + postcss.config.js)
+  F1.4  API client (src/api/client.ts): Axios instance, base URL, JWT
+        interceptor (reads token from localStorage, attaches Authorization header,
+        401 → clear token + redirect to /login)
+  F1.5  Auth context (src/context/AuthContext.tsx):
+          - token in localStorage
+          - currentUser (from GET /api/me)
+          - login(), logout()
+          - isLoading flag
+  F1.6  Login page (src/pages/Login.tsx):
+          - Email + password form
+          - POST /api/auth/login → store token → call /api/me → redirect by role
+          - Error toast on invalid credentials
+  F1.7  Protected route wrapper (src/components/ProtectedRoute.tsx):
+          - Redirect to /login if no token
+          - Redirect to correct role path if wrong role
+  F1.8  AppLayout (src/components/AppLayout.tsx):
+          - Sidebar with role-aware nav links
+          - Topbar with user name + logout
+          - Mobile-responsive (collapsible sidebar)
+  F1.9  Role dashboards (stub pages with summary cards — data wired in F2/F3/F4):
+          - src/pages/worker/Dashboard.tsx
+          - src/pages/supervisor/Dashboard.tsx
+          - src/pages/admin/Dashboard.tsx
+  F1.10 Router (src/App.tsx): all routes, role guards, 404
+
+Done when:
+  - npm run build succeeds with no errors
+  - Login form calls backend, bad credentials shows error
+  - Good credentials redirect to correct dashboard by role
+  - Navigating to /admin as a worker redirects to /worker
+  - Refresh preserves login (token in localStorage)
+
+-------------------------------------------------------------------------------
+PHASE F2 — Worker Screens
+-------------------------------------------------------------------------------
+
+  F2.1  Open Shifts list — cards showing location, date/time, required cert
+        Worker can request a shift from the card
+  F2.2  Shift Detail page — full shift info + request/withdraw button
+  F2.3  My Requests — table of requested/approved/withdrawn/not_selected shifts
+  F2.4  My Approved Shifts — filtered view of approved requests
+  F2.5  Notifications page — list with read/unread state, mark-all-read button
+        Red badge on sidebar nav icon (from GET /api/notifications/badge, polls every 60s)
+  F2.6  Worker Dashboard — stats: open eligible shifts, pending requests, approved upcoming
+
+Done when: worker can complete the full flow (see shift → request → see in My Requests → get notification)
+
+-------------------------------------------------------------------------------
+PHASE F3 — Supervisor Screens
+-------------------------------------------------------------------------------
+
+  F3.1  All Shifts board — table with status badges, filter by status
+  F3.2  Create Shift form — program, location, date/time, worker type, cert requirement
+  F3.3  Shift Detail — show eligible count, request list, approve button, cancel button
+  F3.4  Requests review — per-shift request list with approve action
+  F3.5  Supervisor Dashboard — report cards: open shifts, filled this week,
+        unfilled this week, avg hours to fill, shifts by location table
+  F3.6  Expire Past Shifts button (on dashboard or shifts page)
+
+Done when: supervisor can post a shift, review requests, approve one worker
+
+-------------------------------------------------------------------------------
+PHASE F4 — Admin Screens
+-------------------------------------------------------------------------------
+
+  F4.1  Workers — table with search, create modal, edit modal, deactivate
+  F4.2  Worker detail — assign cert, remove cert
+  F4.3  Programs — table, create, edit, deactivate
+  F4.4  Locations — table, create, edit, deactivate
+  F4.5  Certifications — table, create, edit, deactivate
+  F4.6  Worker Cert Report — table: worker, active, cert count, expired certs
+  F4.7  Audit Log viewer — paginated table, filter by action
+  F4.8  Admin Dashboard — counts: workers active/inactive, programs, locations, certs
+
+Done when: admin can manage all entities and view reports
+
+-------------------------------------------------------------------------------
+DESIGN RULES
+-------------------------------------------------------------------------------
+
+- Tailwind only — no component library except @headlessui for modals/dropdowns
+- Color palette: slate neutrals + indigo primary + green success + red danger
+- Mobile-first — sidebar collapses to hamburger on small screens
+- Loading states: skeleton or spinner on every async data fetch
+- Empty states: friendly message when lists are empty
+- Error states: toast for mutations, inline error for forms
+- No pagination on MVP lists (all small enough to show in full)
+- Dates displayed in shift.timezone field (use Intl.DateTimeFormat)
+
+-------------------------------------------------------------------------------
+FILE STRUCTURE
+-------------------------------------------------------------------------------
+
+frontend/
+  src/
+    api/
+      client.ts          # Axios instance + interceptors
+      auth.ts            # login, me
+      shifts.ts          # all shift endpoints
+      workers.ts
+      programs.ts
+      locations.ts
+      certifications.ts
+      notifications.ts
+      reports.ts
+    context/
+      AuthContext.tsx
+    components/
+      AppLayout.tsx
+      ProtectedRoute.tsx
+      Sidebar.tsx
+      Topbar.tsx
+      Spinner.tsx
+      Badge.tsx
+      Modal.tsx
+      EmptyState.tsx
+    pages/
+      Login.tsx
+      worker/
+        Dashboard.tsx
+        OpenShifts.tsx
+        ShiftDetail.tsx
+        MyRequests.tsx
+        MyApprovedShifts.tsx
+        Notifications.tsx
+      supervisor/
+        Dashboard.tsx
+        AllShifts.tsx
+        CreateShift.tsx
+        ShiftDetail.tsx
+        Requests.tsx
+      admin/
+        Dashboard.tsx
+        Workers.tsx
+        Programs.tsx
+        Locations.tsx
+        Certifications.tsx
+        WorkerCertReport.tsx
+        AuditLog.tsx
+    App.tsx
+    main.tsx
+    index.css

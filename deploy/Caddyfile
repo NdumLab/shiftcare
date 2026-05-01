@@ -1,0 +1,14 @@
+http:// {
+  @health path /health
+  handle @health {
+    reverse_proxy frontend:80
+  }
+
+  redir https://{$APP_HOST}{uri} permanent
+}
+
+{$APP_HOST} {
+  encode zstd gzip
+
+  reverse_proxy frontend:80
+}

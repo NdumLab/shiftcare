@@ -1,0 +1,437 @@
+Plan of Execution: CareCover / Open Shift Healthcare Staffing App
+
+Last Updated: 2026-04-30
+
+Overview
+
+This plan breaks the build into 5 phases. Each phase ends with something
+working and testable. Do not move to the next phase until the current one
+is stable.
+
+The goal of Phase 1 is to prove the core loop works:
+  Supervisor posts shift → Worker sees it → Worker requests it → Supervisor approves it → Shift is filled
+
+Everything else is built on top of that loop.
+
+-------------------------------------------------------------------------------
+PHASE 1 — Project Setup & Core Infrastructure
+-------------------------------------------------------------------------------
+
+Goal: Empty repo → running skeleton with auth and database connected.
+
+Step 1: Initialize repo structure
+
+  shiftcare/
+  ├── backend/          FastAPI app
+  ├── frontend/         React + Vite app
+  ├── docker-compose.yml
+  ├── .env.example
+  └── plan-of-execution.txt
+
+Step 2: Docker Compose setup
+
+  Services:
+  - postgres (PostgreSQL 15)
+  - backend  (FastAPI, port 8000)
+  - frontend (Vite dev server, port 5173)
+
+  All services should start with: docker compose up
+
+Step 3: Database setup
+
+  - Use Alembic for migrations (FastAPI standard)
+  - Create all tables from the schema in project-explainer.txt:
+      organizations, programs, locations, people_served,
+      users, workers, certifications, worker_certifications,
+      shifts, shift_requirements, shift_eligible_workers,
+      shift_requests, notifications, audit_logs
+  - All datetime fields stored in UTC
+  - All key tables include deleted_at for soft deletes
+  - person_served_id is nullable on shifts (MVP can run location-only)
+
+Step 4: Auth system
+
+  - POST /api/auth/login         (returns JWT)
+  - GET  /api/me                 (returns current user from token)
+  - JWT stored in httpOnly cookie or Authorization header
+  - Role field on user: admin | supervisor | worker
+  - Route guards: each endpoint checks role before proceeding
+
+  Note: forgot-password and reset-password are deferred to Phase 5.
+  Password reset requires email delivery, reset tokens, and expiration logic.
+  For Phase 1, use seed data credentials to log in during development.
+
+Step 5: Organization isolation baseline
+
+  Every database query from Phase 1 forward must filter by organization_id.
+  Multi-tenancy is foundational and cannot be retrofitted cleanly later.
+
+  Rule: No endpoint may return data outside the current user's organization_id.
+
+  Example pattern:
+    SELECT * FROM shifts
+    WHERE organization_id = :current_user_org_id;
+
+  Enforce this at the service/query layer, not only in route guards.
+
+Step 6: Seed data script
+
+  Create a script that seeds one complete test organization:
+  - 1 organization (RHD)
+  - 1 program (1:1 Residential Support)
+  - 2 locations (Pittsburgh East, Pittsburgh West)
+  - 1 certification (Medication Certification)
+  - 1 admin user
+  - 1 supervisor user
+  - 5 worker users (some with certification, some without)
+
+  Run with: python seed.py
+
+Phase 1 is done when:
+  - docker compose up starts all services with no errors
+  - Login returns a JWT
+  - GET /api/me returns the logged-in user
+  - All tables exist in the database
+  - All queries filter by organization_id from the start
+  - Seed script populates test data successfully
+
+-------------------------------------------------------------------------------
+PHASE 2 — Admin Panel & Data Management
+-------------------------------------------------------------------------------
+
+Goal: Admin can set up an organization completely through the app.
+
+Backend endpoints to build:
+
+  Note on deactivation: do not use DELETE for healthcare records. Use an
+  explicit deactivate endpoint that sets deleted_at. This makes the intent
+  clear and prevents accidental hard deletes.
+
+  Programs
+    POST   /api/programs
+    GET    /api/programs
+    GET    /api/programs/{program_id}
+    PATCH  /api/programs/{program_id}
+    POST   /api/programs/{program_id}/deactivate
+
+  Locations
+    POST   /api/locations
+    GET    /api/locations
+    GET    /api/locations/{location_id}
+    PATCH  /api/locations/{location_id}
+    POST   /api/locations/{location_id}/deactivate
+
+  Workers
+    POST   /api/workers
+    GET    /api/workers
+    GET    /api/workers/{worker_id}
+    PATCH  /api/workers/{worker_id}
+    POST   /api/workers/{worker_id}/deactivate
+
+  Certifications
+    POST   /api/certifications
+    GET    /api/certifications
+    GET    /api/certifications/{certification_id}
+    PATCH  /api/certifications/{certification_id}
+    POST   /api/certifications/{certification_id}/deactivate
+
+  Worker Certifications
+    POST   /api/workers/{worker_id}/certifications
+    POST   /api/workers/{worker_id}/certifications/{cert_id}/remove
+
+Frontend screens to build:
+
+  Admin layout with sidebar nav
+  - Programs list + create/edit form
+  - Locations list + create/edit form
+  - Workers list + create/edit form
+  - Certifications list + create/edit form
+  - Assign certification to worker
+
+Phase 2 is done when:
+  - Admin can log in and create a full org setup through the UI
+  - Deactivate endpoints set deleted_at correctly (no hard deletes)
+  - Deactivated records do not appear in lists
+  - Only admin role can access these screens
+  - All queries still enforce organization_id isolation
+
+-------------------------------------------------------------------------------
+PHASE 3 — Shift Posting & Eligibility Engine
+-------------------------------------------------------------------------------
+
+Goal: Supervisor can post a shift and the system determines who is eligible.
+
+Shift table design:
+
+  Use starts_at and ends_at (UTC timestamps) instead of shift_date + start_time + end_time.
+  Shifts can cross midnight (e.g. 8 PM July 18 → 8 AM July 19), so separate date
+  and time columns create ambiguity. A single UTC timestamp pair is unambiguous.
+
+  shifts
+  - id
+  - organization_id
+  - program_id
+  - location_id
+  - person_served_id      (nullable — MVP can operate by location only)
+  - starts_at             (UTC timestamp)
+  - ends_at               (UTC timestamp)
+  - timezone              (display timezone, e.g. "America/New_York")
+  - status
+  - required_worker_type
+  - posted_by
+  - approved_worker_id
+  - created_at
+  - updated_at
+  - deleted_at
+
+  Always store starts_at and ends_at in UTC.
+  Use the shift's timezone field to display times in the UI.
+
+shift_eligible_workers table:
+
+  When a shift is published, the eligibility engine writes one row per
+  eligible worker. This snapshot is permanent — it records who was eligible
+  at the moment the shift was posted, even if certifications expire later.
+
+  shift_eligible_workers
+  - id
+  - organization_id
+  - shift_id
+  - worker_id
+  - eligibility_reason    (e.g. "region_match, cert_match, no_conflict")
+  - created_at
+
+Backend:
+
+  Shifts
+    POST   /api/shifts                         (create draft)
+    GET    /api/shifts/open                    (eligible open shifts for current worker)
+    GET    /api/shifts/{shift_id}
+    PATCH  /api/shifts/{shift_id}
+    POST   /api/shifts/{shift_id}/publish      (draft → open, triggers eligibility check)
+    POST   /api/shifts/{shift_id}/cancel       (cancels shift + all pending requests)
+
+  Eligibility Engine (runs on publish)
+    Filters workers by:
+    1. Same organization_id
+    2. worker.active = true
+    3. Region matches shift region
+    4. worker_type matches shift required_worker_type
+    5. Worker holds required certification (not expired at starts_at)
+    6. Worker has no approved shift whose time range overlaps starts_at → ends_at
+
+    Writes result to shift_eligible_workers (one row per eligible worker).
+    Creates a notification record for each eligible worker.
+
+  Conflict check policy — runs in three places, not just on publish:
+    1. On publish:   determines initial eligible worker list
+    2. On request:   re-checks before allowing a worker to submit a request
+                     (worker may have been assigned elsewhere since publish)
+    3. On approval:  re-checks before supervisor approval is accepted
+                     (worker may have gained a conflicting shift after requesting)
+    If a conflict is detected at approval time, the approval is blocked and
+    the supervisor is shown a clear message explaining why.
+
+Frontend screens:
+
+  Supervisor
+  - Post Shift form (starts_at, ends_at displayed in org timezone, location,
+    program, required role, required cert)
+  - Open Shifts list (status, location, date, # of requests)
+  - Shift detail view
+
+  Worker
+  - Open Shifts list (only sees shifts they are in shift_eligible_workers for)
+  - Shift detail view
+
+Shift statuses to implement:
+  draft → open → filled / cancelled / expired
+
+Phase 3 is done when:
+  - Supervisor posts a shift with starts_at / ends_at and publishes it
+  - shift_eligible_workers is populated correctly on publish
+  - Only eligible workers can see the shift in their board
+  - Ineligible workers do not see the shift at all
+  - Conflict check correctly excludes workers with overlapping approved shifts
+  - Shift cancel auto-cancels all pending requests
+
+-------------------------------------------------------------------------------
+PHASE 4 — Requests, Approvals & Notifications
+-------------------------------------------------------------------------------
+
+Goal: Complete the core loop end to end.
+
+Backend:
+
+  Shift Requests
+    POST   /api/shifts/{shift_id}/request          (worker requests shift)
+    POST   /api/shifts/{shift_id}/withdraw-request (worker withdraws request)
+    POST   /api/shifts/{shift_id}/approve-request  (supervisor approves one worker)
+
+  Request logic:
+    - Re-run conflict check before accepting the request
+    - If worker now has an overlapping approved shift, reject the request
+      and return a clear error message to the worker
+    - If no conflict, create shift_requests row with status = Requested
+
+  Approve request logic:
+    - Re-run conflict check one final time before approving
+    - If the worker now has a conflict (assigned elsewhere after requesting),
+      block the approval and notify the supervisor with a clear message
+    - If no conflict:
+      - Set approved request status → Approved
+      - Set all other requests for that shift → Not Selected
+      - Set shift status → Filled
+      - Create notifications for all affected workers
+      - Write audit log entry with metadata
+
+  Notifications
+    GET    /api/notifications                            (unread + recent)
+    POST   /api/notifications/{notification_id}/read
+    POST   /api/notifications/read-all
+
+  Notification triggers:
+    - New eligible open shift posted       → notify eligible workers
+    - Worker's request is approved         → notify that worker
+    - Worker's request is Not Selected     → notify that worker
+    - Shift is cancelled                   → notify all workers who requested it
+    - Shift time/date changes              → notify eligible workers
+
+  Audit log writes (each entry includes a metadata JSON field):
+    - shift_posted         { program_id, location_id, starts_at, ends_at }
+    - shift_published      { eligible_worker_count }
+    - shift_cancelled      { reason if provided }
+    - shift_request_created  { worker_id }
+    - shift_request_withdrawn { worker_id }
+    - shift_request_approved  { approved_worker_id, not_selected_worker_ids }
+    - shift_filled         { approved_worker_id, starts_at, ends_at }
+
+  The metadata field answers "what changed" not just "that something changed."
+  Without it, the audit log is incomplete for compliance review.
+
+Frontend screens:
+
+  Worker
+  - Request button on shift detail
+  - Withdraw request button
+  - My Requests screen (requested / approved / not selected / withdrawn)
+  - My Approved Shifts screen
+  - Notifications screen with red badge count
+  - Badge clears on open
+
+  Supervisor
+  - Requests list per shift (worker name, status, overtime flag if applicable)
+  - Approve button per request
+  - Filled Shifts screen
+  - Cancelled Shifts screen
+
+  Notification badge:
+  - Red count badge visible on nav icon
+  - Updates without full page reload (polling every 30s is fine for MVP)
+
+Phase 4 is done when:
+  - Full loop works: post → notify → request → approve → fill → notify
+  - Audit log records every action
+  - Notification badge appears and clears correctly
+  - Not Selected workers are notified without seeing the word "Rejected"
+
+-------------------------------------------------------------------------------
+PHASE 5 — Polish, Reporting & MVP Hardening
+-------------------------------------------------------------------------------
+
+Goal: App is stable, complete, and ready to demo to a real organization.
+
+Auth completion:
+  - POST /api/auth/forgot-password
+  - POST /api/auth/reset-password
+  Requires: email delivery setup (SMTP or transactional email service),
+  secure reset tokens with expiration, one-time use enforcement.
+
+Supervisor Reports screen:
+  - Open shifts count
+  - Filled this week
+  - Unfilled this week
+  - Average time to fill (shift posted → approved)
+  - Shifts by location
+
+Admin Reports:
+  - Workers by certification status
+  - Audit log viewer (filterable by action, user, date)
+
+Hardening:
+  - Verify organization_id isolation holds across all endpoints (isolation was
+    built in Phase 1 — this is the final audit pass to confirm nothing slipped)
+  - Expired shifts: background job or scheduled check sets status to Expired
+    when shift date/time passes without approval
+  - Input validation on all forms
+  - Error messages are user-friendly (no raw stack traces)
+  - 401/403 handled gracefully in the frontend
+  - Loading states on all async actions
+  - Confirm dialog before cancel/withdraw actions
+
+Security review before demo:
+  - Organization-level data isolation confirmed across all endpoints
+  - No client PII in notification payloads
+  - JWT expiry and refresh handled
+  - Soft deletes verified (deactivated/deleted records never returned in queries)
+  - Password reset tokens are single-use and expire within 1 hour
+  - No hard deletes exist anywhere in the codebase
+
+People Served (MVP decision):
+  - person_served_id on shifts is nullable in the MVP
+  - Supervisors post shifts by location only — no client selection required
+  - Full people_served admin CRUD (create, edit, deactivate) is deferred to
+    post-MVP, when the org is ready to associate specific clients with shifts
+  - This avoids exposing client-level details before the org has reviewed
+    privacy and access controls at that granularity
+
+Phase 5 is done when:
+  - A non-technical person can use the app without help
+  - Reports give a supervisor meaningful data
+  - Isolation audit confirms no cross-org data leakage
+  - App handles edge cases gracefully (no shifts available, no requests, etc.)
+  - Password reset works end to end with email delivery
+
+-------------------------------------------------------------------------------
+WHAT WE ARE NOT BUILDING YET
+-------------------------------------------------------------------------------
+
+These are explicitly out of scope until after a successful MVP demo:
+
+  - Payroll or billing
+  - EVV (Electronic Visit Verification) replacement
+  - Native iOS / Android app
+  - SMS or email notifications
+  - AI scheduling or recommendations
+  - Complex hospital or facility staffing models
+  - Full HR system
+  - Worker availability calendars
+  - Distance-based eligibility
+  - Client-specific training requirements
+  - Overtime calculation engine
+
+-------------------------------------------------------------------------------
+TECH STACK REFERENCE
+-------------------------------------------------------------------------------
+
+  Frontend:      React + Vite
+  Backend:       FastAPI (Python)
+  Database:      PostgreSQL 15
+  Migrations:    Alembic
+  Auth:          JWT (role-based)
+  Dev env:       Docker Compose
+  Future jobs:   Redis + Celery or RQ
+  Future deploy: AWS ECS, EC2, or EKS
+
+-------------------------------------------------------------------------------
+BUILD ORDER SUMMARY
+-------------------------------------------------------------------------------
+
+Phase 1 — Repo, Docker, DB, Auth, Seed data
+Phase 2 — Admin CRUD (programs, locations, workers, certifications)
+Phase 3 — Shift posting + eligibility engine
+Phase 4 — Requests, approvals, notifications, audit log
+Phase 5 — Reports, polish, hardening, demo-ready
+
+Each phase produces working, testable software.
+Do not start Phase N+1 until Phase N is stable.
