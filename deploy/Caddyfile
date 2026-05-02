@@ -16,3 +16,7 @@ http:// {
 www.{$APP_HOST} {
   redir https://{$APP_HOST}{uri} permanent
 }
+
+tomchriz.com, www.tomchriz.com {
+  redir https://{$APP_HOST}{uri} permanent
+}
