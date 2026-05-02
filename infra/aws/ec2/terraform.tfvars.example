@@ -1,0 +1,19 @@
+aws_region = "us-east-1"
+app_name   = "shiftcare"
+
+instance_type       = "t3.small"
+root_volume_size_gb = 30
+
+# Replace with your public IP, for example "203.0.113.10/32".
+allowed_ssh_cidr = "replace-me/32"
+
+# Optional. Keep empty to avoid exposing Uptime Kuma.
+allowed_uptime_kuma_cidr = ""
+
+# Generate with: ssh-keygen -t ed25519 -f ~/.ssh/shiftcare-aws
+public_key_path = "~/.ssh/shiftcare-aws.pub"
+
+# Use this instead of public_key_path if you already have an EC2 key pair.
+existing_key_name = ""
+
+create_eip = true

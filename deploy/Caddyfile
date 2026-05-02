@@ -12,3 +12,7 @@ http:// {
 
   reverse_proxy frontend:80
 }
+
+www.{$APP_HOST} {
+  redir https://{$APP_HOST}{uri} permanent
+}

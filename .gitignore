@@ -9,3 +9,11 @@ backend/.venv/
 frontend/node_modules/
 frontend/dist/
 .claude/
+
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+!*.tfvars.example
+crash.log
+crash.*.log

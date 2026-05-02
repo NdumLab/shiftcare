@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { getWorkers, createWorker, deactivateWorker, assignCert, removeCert } from '../../api/workers'
 import { getCertifications } from '../../api/certifications'
+import { getLocations } from '../../api/locations'
 import Spinner from '../../components/Spinner'
 import EmptyState from '../../components/EmptyState'
 import Modal from '../../components/Modal'
@@ -10,7 +11,14 @@ import toast from 'react-hot-toast'
 import type { Worker } from '../../api/workers'
 
 const WORKER_TYPES = ['DSP', 'RN', 'LPN', 'CNA', 'other']
-const REGIONS = ['east', 'west', 'north', 'south', 'central']
+
+function uniqueRegions(values: Array<string | null | undefined>) {
+  return Array.from(new Set(
+    values
+      .map((value) => value?.trim())
+      .filter((value): value is string => Boolean(value))
+  )).sort((a, b) => a.localeCompare(b))
+}
 
 function AssignCertModal({ worker, onClose }: { worker: Worker; onClose: () => void }) {
   const queryClient = useQueryClient()
@@ -110,6 +118,7 @@ function AssignCertModal({ worker, onClose }: { worker: Worker; onClose: () => v
 export default function Workers() {
   const queryClient = useQueryClient()
   const { data: workers, isLoading } = useQuery({ queryKey: ['workers'], queryFn: getWorkers })
+  const { data: locations } = useQuery({ queryKey: ['locations'], queryFn: getLocations })
 
   const [showCreate, setShowCreate] = useState(false)
   const [certWorker, setCertWorker] = useState<Worker | null>(null)
@@ -119,11 +128,11 @@ export default function Workers() {
 
   const createMutation = useMutation({
     mutationFn: () => createWorker({
-      name: form.name,
-      email: form.email,
+      name: form.name.trim(),
+      email: form.email.trim(),
       password: form.password,
-      ...(form.phone ? { phone: form.phone } : {}),
-      ...(form.region ? { region: form.region } : {}),
+      ...(form.phone.trim() ? { phone: form.phone.trim() } : {}),
+      ...(form.region.trim() ? { region: form.region.trim() } : {}),
       ...(form.worker_type ? { worker_type: form.worker_type } : {}),
     }),
     onSuccess: () => {
@@ -150,6 +159,11 @@ export default function Workers() {
   if (isLoading) {
     return <div className="flex justify-center py-20"><Spinner size="lg" /></div>
   }
+
+  const regionOptions = uniqueRegions([
+    ...(workers?.map((worker) => worker.region) ?? []),
+    ...(locations?.map((location) => location.region) ?? []),
+  ])
 
   return (
     <div>
@@ -188,7 +202,7 @@ export default function Workers() {
                 <tr key={w.id} className="border-t border-slate-100 hover:bg-slate-50">
                   <td className="px-4 py-3 text-sm font-medium text-slate-900">{w.name}</td>
                   <td className="px-4 py-3 text-sm text-slate-600">{w.email}</td>
-                  <td className="px-4 py-3 text-sm text-slate-600 capitalize">{w.region ?? '—'}</td>
+                  <td className="px-4 py-3 text-sm text-slate-600">{w.region ?? '—'}</td>
                   <td className="px-4 py-3 text-sm text-slate-600">{w.worker_type ?? '—'}</td>
                   <td className="px-4 py-3 text-sm text-slate-600">{w.certifications.length}</td>
                   <td className="px-4 py-3">
@@ -256,12 +270,16 @@ export default function Workers() {
             </div>
             <div>
               <label className="block text-sm font-medium text-slate-700 mb-1">Region</label>
-              <select value={form.region} onChange={(e) => setForm({ ...form, region: e.target.value })}
+              <input
+                list="worker-region-options"
+                value={form.region}
+                onChange={(e) => setForm({ ...form, region: e.target.value })}
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
-              >
-                <option value="">— None —</option>
-                {REGIONS.map((r) => <option key={r} value={r}>{r}</option>)}
-              </select>
+                placeholder="Enter a region"
+              />
+              <datalist id="worker-region-options">
+                {regionOptions.map((region) => <option key={region} value={region} />)}
+              </datalist>
             </div>
             <div>
               <label className="block text-sm font-medium text-slate-700 mb-1">Worker Type</label>
